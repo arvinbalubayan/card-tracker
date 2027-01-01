@@ -238,7 +238,7 @@ describe('SubscriptionDetailScreen (5.7)', () => {
   it('asks before opening the manage link, and says when no browser can open it', async () => {
     const sub = await create();
     mockParams = { subscriptionId: sub.id };
-    const open = jest.spyOn(Linking, 'openURL').mockResolvedValueOnce(true).mockRejectedValueOnce(new Error('none'));
+    const open = jest.spyOn(Linking, 'openURL').mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('none'));
     await render(<SubscriptionDetailScreen />);
     await fireEvent.press(await screen.findByTestId('manage-subscription'));
     await fireEvent.press(screen.getByTestId('manage-cancel'));

@@ -11,7 +11,14 @@ import { ThemeProvider } from '../../../theme/ThemeProvider';
 import type { Card } from '../../cards/types';
 import { clearAllSessions, createSession, getOpenPreview, getSession, updateSession, type SessionState } from '../receiptSession';
 import { outlookForCard, saveReceipt, type ReadReceipt } from '../receiptService';
-import { mergeMessage, PREVIEW_MESSAGES, ReceiptPreviewScreen, saveMessage } from '../screens/ReceiptPreviewScreen';
+import {
+  matchLabel,
+  mergeMessage,
+  noCardReason,
+  PREVIEW_MESSAGES,
+  ReceiptPreviewScreen,
+  saveMessage,
+} from '../screens/ReceiptPreviewScreen';
 
 const mockNavigation = { navigate: jest.fn(), goBack: jest.fn(), dispatch: jest.fn(), popTo: jest.fn() };
 let mockParams: { sessionId: string; fromPaste?: boolean } = { sessionId: '' };
@@ -72,9 +79,9 @@ function ready(overrides: Partial<ReadReceipt> = {}, match = { cardId: 'visa', r
   });
 }
 
-async function setup(sessionId: string, fromPaste = false) {
+async function setup(sessionId: string, fromPaste = false, cards: Card[] = CARDS) {
   mockParams = { sessionId, fromPaste };
-  const store = createAppStore({ cards: { items: CARDS, status: 'ready' } });
+  const store = createAppStore({ cards: { items: cards, status: 'ready' } });
   await renderWithProviders(
     <Provider store={store}>
       <SnackbarProvider>
@@ -342,5 +349,134 @@ describe('Bank SMS on the preview (AC7, AC17)', () => {
     expect(PREVIEW_MESSAGES.duplicateSms).toBe(
       'Card Tracker already recorded this from your bank text, so nothing new was added.',
     );
+  });
+});
+
+describe('preview copy helpers', () => {
+  it('matchLabel names each reason, and nothing for the rest', () => {
+    expect(matchLabel('last4', 'Netflix')).toBe('Matched by the last 4 digits');
+    expect(matchLabel('remembered', 'Netflix')).toBe('Your usual card for Netflix');
+    expect(matchLabel('none' as never, 'Netflix')).toBeNull();
+  });
+
+  it('noCardReason explains a missing card', () => {
+    const analysis = (reason: string, matchCount = 0) => ({ duplicate: null, match: { cardId: null, reason, matchCount } }) as never;
+    expect(noCardReason(analysis('ambiguous', 2), RECEIPT, true)).toBe('You chose no card.');
+    expect(noCardReason(analysis('ambiguous', 2), RECEIPT, false)).toBe('2 of your cards end in 1234.');
+    expect(noCardReason(analysis('ambiguous', 2), { ...RECEIPT, cardLast4: undefined }, false)).toBe(
+      "The receipt doesn't say which card.",
+    );
+    expect(noCardReason(analysis('no-match'), RECEIPT, false)).toBe('No card ending in 1234.');
+  });
+
+  it('saveMessage covers the remaining outcomes', () => {
+    expect(saveMessage({ kind: 'duplicate' }, 'Netflix', CARDS)).toBe(PREVIEW_MESSAGES.duplicate);
+    expect(saveMessage({ kind: 'subscriptionUpdated', subscriptionId: 's', nextChargeDate: null } as never, 'Netflix', CARDS)).toBe(
+      'Netflix updated.',
+    );
+    expect(saveMessage({ kind: 'oneTime', chargeId: 'c', cardId: 'travel' }, 'Netflix', CARDS)).toBe('Charge saved to Travel Card.');
+  });
+
+  it('mergeMessage reads a source that is not "from …" inline', () => {
+    const text = mergeMessage({ chargedAt: '2026-12-20', sources: ['manual'] }, 'pasted-text');
+    expect(text).not.toMatch(/recorded/);
+    expect(text).toMatch(/, added by hand\. Saving adds pasted text/);
+  });
+});
+
+describe('ReceiptPreviewScreen edge states', () => {
+  it('says it is reading a share', async () => {
+    await setup(session({ status: 'reading' }));
+    expect(screen.getByLabelText('Reading the shared text')).toBeTruthy();
+  });
+
+  it('says it is reading a paste, and Back returns to the paste screen', async () => {
+    await setup(session({ status: 'reading' }, 'pasted-text'), true);
+    expect(screen.getByLabelText('Reading the pasted text')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('preview-header-leading'));
+    expect(mockNavigation.goBack).toHaveBeenCalled();
+    expect(mockNavigation.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('shows the error state, and Done closes the whole flow, Paste included', async () => {
+    await setup(session({ status: 'error' }));
+    expect(screen.getByTestId('preview-error')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('preview-done'));
+    const reducer = mockNavigation.dispatch.mock.calls[0]![0] as (state: object) => { payload: { routes: { name: string }[]; index: number } };
+    const action = reducer({
+      key: 'stack',
+      index: 2,
+      routes: [
+        { key: 'a', name: 'Tabs' },
+        { key: 'b', name: 'PasteReceipt' },
+        { key: 'c', name: 'ReceiptPreview' },
+      ],
+    });
+    expect(action.payload.routes.map((r) => r.name)).toEqual(['Tabs']);
+    expect(action.payload.index).toBe(0);
+  });
+
+  it('the close button closes the flow for a share', async () => {
+    await setup(session({ status: 'empty' }));
+    await fireEvent.press(screen.getByTestId('preview-header-leading'));
+    expect(mockNavigation.dispatch).toHaveBeenCalled();
+  });
+
+  it('keeps the plain preview when the card outlook fails', async () => {
+    jest.mocked(outlookForCard).mockRejectedValue(new Error('db'));
+    await setup(ready());
+    expect(await screen.findByTestId('preview-next-charge')).toBeTruthy();
+    expect(screen.queryByTestId('preview-merge')).toBeNull();
+  });
+
+  it('already added from a bank text, unassigned and with no subscription', async () => {
+    const id = session({
+      status: 'ready',
+      fingerprint: 'f'.repeat(64),
+      receipt: RECEIPT,
+      analysis: {
+        duplicate: {
+          charge: {
+            id: 'c1', merchant: '', amountMinor: 54900, currency: 'PHP', chargedAt: '2026-12-20',
+            cardId: null, subscriptionId: null, sources: ['sms-notification'],
+          } as never,
+        },
+        match: { cardId: null, reason: 'none', matchCount: 0 } as never,
+      },
+    });
+    await setup(id);
+    expect(screen.getByText(PREVIEW_MESSAGES.duplicateSms)).toBeTruthy();
+    expect(screen.getByTestId('preview-duplicate-summary')).toHaveTextContent(/^Netflix · ₱549\.00 · .* · Unassigned$/);
+    expect(screen.queryByTestId('preview-view-subscription')).toBeNull();
+  });
+
+  it('already added with no charge left shows no summary', async () => {
+    const id = session({
+      status: 'ready',
+      fingerprint: 'f'.repeat(64),
+      receipt: RECEIPT,
+      analysis: { duplicate: { charge: null }, match: { cardId: 'visa', reason: 'last4', matchCount: 1 } },
+    });
+    await setup(id);
+    expect(screen.getByText(PREVIEW_MESSAGES.duplicate)).toBeTruthy();
+    expect(screen.queryByTestId('preview-duplicate-summary')).toBeNull();
+  });
+
+  it('with no cards, the picker offers Add a card; closing the sheet keeps the preview', async () => {
+    await setup(ready({}, { cardId: null, reason: 'no-match', matchCount: 0 } as never), false, []);
+    await fireEvent.press(screen.getByTestId('preview-change-card'));
+    await fireEvent.press(screen.getByTestId('card-picker-add-first'));
+    expect(mockNavigation.navigate).toHaveBeenCalledWith('CardForm', { mode: 'add' });
+    await fireEvent.press(screen.getByTestId('preview-change-card'));
+    await fireEvent.press(screen.getByLabelText('Close', { includeHiddenElements: true }));
+    expect(screen.getByTestId('preview-card-label')).toHaveTextContent('No matching card');
+  });
+
+  it('choosing no card says so', async () => {
+    await setup(ready());
+    await fireEvent.press(screen.getByTestId('preview-change-card'));
+    await fireEvent.press(screen.getByTestId('card-picker-none'));
+    expect(screen.getByTestId('preview-card-reason')).toHaveTextContent(/^You chose no card\./);
+    expect(screen.queryByTestId('preview-remember')).toBeNull();
   });
 });

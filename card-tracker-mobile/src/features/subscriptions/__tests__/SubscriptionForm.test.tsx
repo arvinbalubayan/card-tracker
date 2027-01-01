@@ -91,3 +91,66 @@ describe('SubscriptionForm (5.8, AC13, AC14)', () => {
     expect(screen.getByTestId('input-amount').props.value).toBe('1250.00');
   });
 });
+
+describe('SubscriptionForm edge cases', () => {
+  const card = { id: 'visa', nickname: 'Everyday Visa', brand: 'visa', last4: '1234', colorId: 'midnight' } as never;
+  const saved = { ...existing[0]!, cardId: 'visa' } as Subscription;
+
+  it('shows field errors on blur, before Save', async () => {
+    await setup();
+    await fireEvent.changeText(screen.getByTestId('input-amount'), 'abc');
+    await fireEvent(screen.getByTestId('input-amount'), 'blur');
+    expect(screen.getByText(subscriptionMessages.amountInvalid)).toBeTruthy();
+    await fireEvent.changeText(screen.getByTestId('input-manage-url'), 'http://example.com');
+    await fireEvent(screen.getByTestId('input-manage-url'), 'blur');
+    expect(screen.getByText('Use a link that starts with https://')).toBeTruthy();
+  });
+
+  it('saves the chosen currency', async () => {
+    const { onSubmit } = await setup();
+    await fireEvent.changeText(screen.getByTestId('input-service-name'), 'Cloud Box');
+    await fireEvent.changeText(screen.getByTestId('input-amount'), '9.99');
+    await fireEvent.press(screen.getByTestId('select-currency'));
+    await fireEvent.press(screen.getByTestId('select-currency-option-USD'));
+    await fireEvent.press(screen.getByTestId('subscription-form-save'));
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ currency: 'USD', amountMinor: 999 }));
+  });
+
+  it('"Go back" on the duplicate warning saves nothing', async () => {
+    const { onSubmit } = await setup({ existing });
+    await fireEvent.changeText(screen.getByTestId('input-service-name'), 'Netflix');
+    await fireEvent.changeText(screen.getByTestId('input-amount'), '549');
+    await fireEvent.press(screen.getByTestId('subscription-form-save'));
+    await fireEvent.press(screen.getByTestId('subscription-duplicate-back'));
+    expect(screen.queryByTestId('subscription-duplicate-dialog')).toBeNull();
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [1, [card], /Its 1 charge stays on Everyday Visa as one-time charges\./],
+    [3, [], /Its 3 charges stay in your records as one-time charges\./],
+    [0, [card], /^Netflix will be removed from this phone\./],
+  ])('the Delete dialog for %i charges says where they stay', async (chargeCount, cards, body) => {
+    await setup({
+      mode: 'edit',
+      subscription: saved,
+      initial: initialSubscriptionValues({ subscription: saved }),
+      cards,
+      chargeCount,
+      onDelete: jest.fn(async () => undefined),
+    });
+    await fireEvent.press(screen.getByTestId('subscription-delete'));
+    expect(screen.getByText(body)).toBeTruthy();
+  });
+
+  it('a failed delete closes the dialog and shows the save error', async () => {
+    const onDelete = jest.fn(async () => {
+      throw new Error('db');
+    });
+    await setup({ mode: 'edit', subscription: saved, initial: initialSubscriptionValues({ subscription: saved }), onDelete });
+    await fireEvent.press(screen.getByTestId('subscription-delete'));
+    await fireEvent.press(screen.getByTestId('subscription-delete-confirm'));
+    expect(screen.getByTestId('subscription-save-error')).toBeTruthy();
+    expect(screen.queryByTestId('subscription-delete-dialog')).toBeNull();
+  });
+});

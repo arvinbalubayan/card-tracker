@@ -405,3 +405,88 @@ describe('CardForm: saving (AC5, AC6)', () => {
     expect(value('input-nickname')).toBe('Travel card');
   });
 });
+
+describe('CardForm: keyboard flow, focus and edge cases', () => {
+  const focusMock = () => TextInput.prototype.focus as unknown as jest.Mock;
+  const lastFocused = () => (focusMock().mock.contexts as { props: { testID?: string } }[]).at(-1)?.props.testID;
+  beforeEach(() => focusMock().mockClear());
+
+  it('Next moves Nickname to First 4, Last 4 to Expiry, and Expiry to Bank', async () => {
+    await setup();
+    await fireEvent(screen.getByTestId('input-nickname'), 'submitEditing');
+    expect(lastFocused()).toBe('input-first4');
+    await fireEvent(screen.getByTestId('input-last4'), 'submitEditing');
+    expect(lastFocused()).toBe('input-expiry');
+    await fireEvent(screen.getByTestId('input-expiry'), 'submitEditing');
+    expect(lastFocused()).toBe('input-bank');
+  });
+
+  it('Save focuses the first invalid field: a text input, or a card number part', async () => {
+    await setup();
+    await fireEvent.press(screen.getByTestId('form-save'));
+    expect(lastFocused()).toBe('input-nickname');
+    await fireEvent.changeText(screen.getByTestId('input-nickname'), 'Travel card');
+    await fireEvent.press(screen.getByTestId('form-save'));
+    expect(lastFocused()).toBe('input-last4');
+  });
+
+  it('a group field with no text input (Brand) does not focus a text input', async () => {
+    await setup();
+    await fireEvent.changeText(screen.getByTestId('input-nickname'), 'Travel card');
+    await fireEvent.changeText(screen.getByTestId('input-last4'), '5678');
+    await fireEvent.press(screen.getByTestId('form-save'));
+    expect(lastFocused()).not.toBe('input-bank');
+    expect(screen.getByText(messages.brandRequired)).toBeTruthy();
+  });
+
+  it('clears a rejected input message when the field loses focus', async () => {
+    await setup();
+    await fireEvent.changeText(screen.getByTestId('input-last4'), 'ab');
+    expect(screen.getByText(`Last 4 digits: ${messages.digitsOnly}`)).toBeTruthy();
+    await fireEvent(screen.getByTestId('input-last4'), 'blur');
+    expect(screen.queryByText(`Last 4 digits: ${messages.digitsOnly}`)).toBeNull();
+    await fireEvent.changeText(screen.getByTestId('input-first4'), 'ab');
+    expect(screen.getByText(`First 4 digits: ${messages.digitsOnly}`)).toBeTruthy();
+    await fireEvent(screen.getByTestId('input-first4'), 'blur');
+    expect(screen.queryByText(`First 4 digits: ${messages.digitsOnly}`)).toBeNull();
+  });
+
+  it('says a card expires soon', async () => {
+    jest.useFakeTimers({ now: new Date(2026, 11, 10), doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'clearImmediate', 'queueMicrotask', 'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback', 'cancelIdleCallback', 'performance', 'hrtime'] });
+    try {
+      await setup();
+      for (const step of ['0', '01', '01/2', '01/27']) {
+        await fireEvent.changeText(screen.getByTestId('input-expiry'), step);
+      }
+      expect(screen.getByText('This card expires soon.')).toBeTruthy();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('names how many other cards may be the same one', async () => {
+    const onSubmit = jest.fn(async () => undefined);
+    await setup({ existingCards: [existing, { ...existing, id: 'second', nickname: 'Old Visa' }], onSubmit });
+    await fillValid('1234');
+    await fireEvent.press(screen.getByTestId('select-brand'));
+    await fireEvent.press(screen.getByTestId('select-brand-option-visa'));
+    await fireEvent.press(screen.getByTestId('form-save'));
+    expect(screen.getByText(/\("Everyday Visa"\) and 1 other\. Save it anyway\?/)).toBeTruthy();
+  });
+
+  it('ignores a second Save while the first is still saving', async () => {
+    let finish: (() => void) | undefined;
+    const onSubmit = jest.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    await setup({ onSubmit });
+    await fillValid();
+    await fireEvent.press(screen.getByTestId('form-save'));
+    await fireEvent.press(screen.getByTestId('form-save-header'));
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    finish?.();
+  });
+});

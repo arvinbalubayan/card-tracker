@@ -1,7 +1,16 @@
 import { addCard, createLedgerDb, type LedgerDb } from '../../../../test/ledgerDb';
 import type { InboundMessage } from '../../../api/sources/MessageSource';
 import type { Card } from '../../cards/types';
-import { analyseReceipt, outlookForCard, plannedSubscription, readReceipt, saveReceipt, type ReadReceipt } from '../receiptService';
+import { createDefaultPipeline } from '../../../api/parsing/ParserPipeline';
+import {
+  analyseReceipt,
+  outlookForCard,
+  plannedSubscription,
+  readReceipt,
+  recordReceipt,
+  saveReceipt,
+  type ReadReceipt,
+} from '../receiptService';
 
 // Made-up texts: invented names, amounts and card digits.
 const NETFLIX_DEC = [
@@ -247,5 +256,47 @@ describe('saveReceipt', () => {
     const subs = await t.repos.subscriptions.list();
     expect(subs).toHaveLength(1);
     expect(subs[0]!.nextChargeDate).toBe('2027-02-20');
+  });
+});
+
+describe('recordReceipt calling off a save (review B3)', () => {
+  const chargeCount = async () => (await t.db.getAllAsync('SELECT id FROM charges;', [])).length;
+
+  it('is "cancelled" when the go-ahead is withdrawn before the save', async () => {
+    const outcome = await recordReceipt(message(NETFLIX_DEC), 'shared-text', {
+      pipeline: createDefaultPipeline(),
+      repos: t.repos,
+      proceed: () => false,
+    });
+    expect(outcome).toEqual({ kind: 'cancelled' });
+    expect(await chargeCount()).toBe(0);
+  });
+
+  it('is "cancelled" when the go-ahead is withdrawn once the transaction has its turn', async () => {
+    let asks = 0;
+    const outcome = await recordReceipt(message(NETFLIX_DEC), 'shared-text', {
+      pipeline: createDefaultPipeline(),
+      repos: t.repos,
+      proceed: () => {
+        asks += 1;
+        return asks === 1;
+      },
+    });
+    expect(outcome).toEqual({ kind: 'cancelled' });
+    expect(await chargeCount()).toBe(0);
+  });
+
+  it('passes on any other save error', async () => {
+    const repos = { ...t.repos, transaction: async () => Promise.reject(new Error('disk full')) };
+    await expect(
+      recordReceipt(message(NETFLIX_DEC), 'shared-text', { pipeline: createDefaultPipeline(), repos }),
+    ).rejects.toThrow('disk full');
+  });
+
+  it('answers "notCharge" for a text no rule reads, and "saved" then "duplicate"', async () => {
+    const opts = { pipeline: createDefaultPipeline(), repos: t.repos };
+    expect(await recordReceipt(message('hello there'), 'shared-text', opts)).toEqual({ kind: 'notCharge' });
+    expect((await recordReceipt(message(NETFLIX_DEC), 'shared-text', opts)).kind).toBe('saved');
+    expect(await recordReceipt(message(NETFLIX_DEC), 'shared-text', opts)).toEqual({ kind: 'duplicate' });
   });
 });
