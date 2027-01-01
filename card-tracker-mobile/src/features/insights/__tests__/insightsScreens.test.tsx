@@ -74,8 +74,8 @@ beforeEach(async () => {
 });
 afterEach(() => t.db.close());
 
-async function render(ui: React.ReactElement) {
-  const store = createAppStore({ cards: { items: CARDS, status: 'ready' } }, { reminders: false });
+async function render(ui: React.ReactElement, cards: Card[] = CARDS) {
+  const store = createAppStore({ cards: { items: cards, status: 'ready' } }, { reminders: false });
   await renderWithProviders(
     <Provider store={store}>
       <SnackbarProvider>{ui}</SnackbarProvider>
@@ -237,5 +237,220 @@ describe('PaymentHistoryScreen (AC3)', () => {
     await render(<PaymentHistoryScreen />);
     expect(await screen.findByTestId('history-empty')).toBeTruthy();
     expect(HISTORY).toBeTruthy();
+  });
+});
+
+const LAST_MONTH = (() => {
+  const [y, m] = THIS_MONTH.split('-').map(Number) as [number, number];
+  return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
+})();
+
+describe('InsightsScreen edge cases', () => {
+  it('shows an error with a retry when the summary fails to load', async () => {
+    const spy = jest.spyOn(insightsService, 'loadMonthSummary').mockRejectedValueOnce(new Error('db'));
+    try {
+      await render(<InsightsScreen />);
+      await fireEvent.press(await screen.findByTestId('insights-retry'));
+      expect(await screen.findByTestId('insights-empty')).toBeTruthy();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('an empty month offers Add charge, and the history row opens unfiltered history', async () => {
+    await t.repos.charges.insert(charge({ chargedAt: `${LAST_MONTH}-10` }));
+    await render(<InsightsScreen />);
+    await fireEvent.press(await screen.findByTestId('insights-month-add'));
+    expect(mockNavigate).toHaveBeenCalledWith('ChargeForm', { mode: 'add' });
+    await fireEvent.press(screen.getByTestId('payment-history-row'));
+    expect(mockNavigate).toHaveBeenCalledWith('PaymentHistory', undefined);
+  });
+
+  it('goes to an earlier month and back to this month', async () => {
+    await t.repos.charges.insert(charge({ chargedAt: `${LAST_MONTH}-10`, merchant: 'Old Shop', serviceKey: 'm:old-shop' }));
+    await t.repos.charges.insert(charge({}));
+    await render(<InsightsScreen />);
+    await screen.findByTestId('by-card-PHP-visa');
+    expect(screen.queryByTestId('back-to-this-month')).toBeNull();
+    await fireEvent.press(screen.getByTestId('month-previous'));
+    expect(await screen.findByText('Old Shop')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('back-to-this-month'));
+    await waitFor(() => expect(screen.queryByTestId('back-to-this-month')).toBeNull());
+    expect(await screen.findByText('Corner Bakery')).toBeTruthy();
+  });
+
+  it('opens unconfirmed history from the "only unconfirmed" month', async () => {
+    await t.repos.charges.insert(charge({ reviewState: 'unconfirmed', sources: ['sms-notification'] }));
+    await render(<InsightsScreen />);
+    await fireEvent.press(await screen.findByTestId('unconfirmed-line'));
+    expect(mockNavigate).toHaveBeenCalledWith('PaymentHistory', { filters: { status: 'unconfirmed', month: THIS_MONTH } });
+  });
+
+  it('opens history for unconfirmed charges, unassigned and unknown-card rows, and a merchant', async () => {
+    await t.repos.charges.insert(charge({ amountMinor: 1000000 }));
+    await t.repos.charges.insert(charge({ cardId: null, amountMinor: 1, merchant: 'Tiny Shop', serviceKey: 'm:tiny' }));
+    await t.repos.charges.insert(charge({ reviewState: 'unconfirmed', sources: ['sms-notification'] }));
+    // The travel card is in the ledger but not in the store, so its row shows as unassigned.
+    await t.repos.charges.insert(charge({ cardId: 'travel', amountMinor: 500 }));
+    await render(<InsightsScreen />, [CARDS[0]!]);
+    const unassigned = await screen.findByTestId('by-card-PHP-unassigned');
+    expect(unassigned.props.accessibilityLabel).toMatch(/less than 1 percent/);
+    await fireEvent.press(unassigned);
+    expect(mockNavigate).toHaveBeenLastCalledWith('PaymentHistory', { filters: { cardId: 'unassigned', month: THIS_MONTH } });
+    await fireEvent.press(screen.getByTestId('by-card-PHP-travel'));
+    expect(mockNavigate).toHaveBeenLastCalledWith('PaymentHistory', { filters: { cardId: 'unassigned', month: THIS_MONTH } });
+    await fireEvent.press(screen.getByTestId('unconfirmed-line'));
+    expect(mockNavigate).toHaveBeenLastCalledWith('PaymentHistory', { filters: { status: 'unconfirmed', month: THIS_MONTH } });
+    await fireEvent.press(screen.getByTestId('merchant-PHP-1'));
+    expect(mockNavigate).toHaveBeenLastCalledWith('PaymentHistory', { filters: { month: THIS_MONTH, search: 'Corner Bakery' } });
+  });
+});
+
+describe('PaymentHistoryScreen edge cases', () => {
+  it('the clear button empties the search box', async () => {
+    const row = await t.repos.charges.insert(charge({}));
+    await render(<PaymentHistoryScreen />);
+    await screen.findByTestId(`history-charge-${row.id}`);
+    expect(screen.queryByTestId('history-search-clear')).toBeNull();
+    await fireEvent.changeText(screen.getByTestId('history-search'), 'zzz');
+    await fireEvent.press(screen.getByTestId('history-search-clear'));
+    expect(screen.getByTestId('history-search').props.value).toBe('');
+    expect(screen.queryByTestId('history-search-clear')).toBeNull();
+  });
+
+  it('shows an error with a retry when the first page fails', async () => {
+    const row = await t.repos.charges.insert(charge({}));
+    const spy = jest.spyOn(insightsService, 'loadHistoryMeta').mockRejectedValueOnce(new Error('db'));
+    try {
+      await render(<PaymentHistoryScreen />);
+      await fireEvent.press(await screen.findByTestId('history-retry'));
+      expect(await screen.findByTestId(`history-charge-${row.id}`)).toBeTruthy();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('a failed "load more" shows Try again, which loads the next page', async () => {
+    for (let i = 0; i < 55; i += 1) await t.repos.charges.insert(charge({ chargedAt: day(1 + (i % 20)) }));
+    const real = insightsService.loadHistoryPage;
+    let failNext = true;
+    const spy = jest.spyOn(insightsService, 'loadHistoryPage').mockImplementation(async (filters, cursor, repos, limit) => {
+      if (cursor && failNext) {
+        failNext = false;
+        throw new Error('db');
+      }
+      return real(filters, cursor, repos, limit);
+    });
+    try {
+      await render(<PaymentHistoryScreen />);
+      await screen.findByTestId(`history-month-${THIS_MONTH}`);
+      await act(async () => {
+        screen.getByTestId('history-list').props.onEndReached?.({ distanceFromEnd: 0 });
+      });
+      await fireEvent.press(await screen.findByTestId('history-more-retry'));
+      await waitFor(() => expect(screen.queryByTestId('history-more-retry')).toBeNull());
+      const pages = spy.mock.calls.filter(([, cursor]) => cursor !== null);
+      expect(pages).toHaveLength(2);
+      // The last page had no cursor after it, so scrolling again loads nothing more.
+      await act(async () => {
+        screen.getByTestId('history-list').props.onEndReached?.({ distanceFromEnd: 0 });
+      });
+      expect(spy.mock.calls.filter(([, cursor]) => cursor !== null)).toHaveLength(2);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('applies and clears the month, source and card filters, and shows the summary', async () => {
+    const visa = await t.repos.charges.insert(charge({}));
+    const old = await t.repos.charges.insert(
+      charge({ chargedAt: `${LAST_MONTH}-05`, cardId: null, merchant: 'Old Shop', serviceKey: 'm:old', sources: ['sms-notification'] }),
+    );
+    await render(<PaymentHistoryScreen />);
+    await screen.findByTestId(`history-charge-${visa.id}`);
+
+    await fireEvent.press(screen.getByTestId('history-chip-month'));
+    await fireEvent.press(screen.getByTestId(`history-month-sheet-option-${LAST_MONTH}`));
+    await waitFor(() => expect(screen.queryByTestId(`history-charge-${visa.id}`)).toBeNull());
+    expect(await screen.findByTestId('history-summary')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('history-chip-month'));
+    await fireEvent.press(screen.getByTestId('history-month-sheet-option-'));
+    expect(await screen.findByTestId(`history-charge-${visa.id}`)).toBeTruthy();
+
+    await fireEvent.press(screen.getByTestId('history-chip-source'));
+    await fireEvent.press(screen.getByTestId('history-source-sheet-option-manual'));
+    await waitFor(() => expect(screen.queryByTestId(`history-charge-${old.id}`)).toBeNull());
+    await fireEvent.press(screen.getByTestId('history-chip-source'));
+    await fireEvent.press(screen.getByTestId('history-source-sheet-option-'));
+    expect(await screen.findByTestId(`history-charge-${old.id}`)).toBeTruthy();
+
+    await fireEvent.press(screen.getByTestId('history-chip-card'));
+    await fireEvent.press(screen.getByTestId('history-card-sheet-option-unassigned'));
+    await waitFor(() => expect(screen.queryByTestId(`history-charge-${visa.id}`)).toBeNull());
+    expect(screen.getByText(`${HISTORY.card}: ${HISTORY.unassigned}`)).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('history-chip-card'));
+    await fireEvent.press(screen.getByTestId('history-card-sheet-option-'));
+    expect(await screen.findByTestId(`history-charge-${visa.id}`)).toBeTruthy();
+    expect(screen.queryByTestId('history-summary')).toBeNull();
+
+    await fireEvent.press(screen.getByTestId('history-chip-status'));
+    await fireEvent.press(screen.getByTestId('history-status-sheet-option-confirmed'));
+    expect(await screen.findByText(`${HISTORY.status}: ${HISTORY.confirmed}`)).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('history-chip-status'));
+    await fireEvent.press(screen.getByTestId('history-status-sheet-option-'));
+    await waitFor(() => expect(screen.queryByTestId('history-summary')).toBeNull());
+  });
+
+  it('labels an expired card in the card sheet', async () => {
+    await t.repos.charges.insert(charge({}));
+    await render(<PaymentHistoryScreen />, [...CARDS, { ...card('old', 'Old Card', '0000'), expMonth: 1, expYear: 2020 }]);
+    await screen.findByTestId('history-add-charge');
+    await fireEvent.press(screen.getByTestId('history-chip-card'));
+    expect(screen.getByText('Old Card (Expired)')).toBeTruthy();
+  });
+
+  it('Add charge prefills the filtered card', async () => {
+    await t.repos.charges.insert(charge({}));
+    mockParams = { filters: { cardId: 'visa' } };
+    await render(<PaymentHistoryScreen />);
+    await fireEvent.press(await screen.findByTestId('history-add-charge'));
+    expect(mockNavigate).toHaveBeenCalledWith('ChargeForm', { mode: 'add', cardId: 'visa' });
+  });
+
+  it('Add charge on an empty ledger opens the form without a card', async () => {
+    await render(<PaymentHistoryScreen />);
+    await fireEvent.press(await screen.findByTestId('history-empty-add'));
+    expect(mockNavigate).toHaveBeenCalledWith('ChargeForm', { mode: 'add' });
+  });
+
+  it('a charge row opens its actions, naming the linked subscription', async () => {
+    const sub = await t.repos.subscriptions.create(
+      {
+        cardId: 'visa',
+        serviceName: 'Streamly',
+        amountMinor: 29900,
+        currency: 'PHP',
+        cycle: 'monthly',
+        nextChargeDate: day(20),
+        manageUrl: null,
+        status: 'active',
+      },
+      { origin: 'manual', serviceKey: 'streamly' },
+    );
+    const row = await t.repos.charges.insert(charge({ subscriptionId: sub.id, merchant: 'STREAMLY', serviceKey: 'streamly' }));
+    await render(<PaymentHistoryScreen />);
+    await fireEvent.press(await screen.findByTestId(`history-charge-${row.id}`));
+    expect(await screen.findByText('Streamly')).toBeTruthy();
+    expect(screen.getByTestId('charge-view-subscription')).toBeTruthy();
+  });
+
+  it('the "no match" state clears every filter', async () => {
+    const row = await t.repos.charges.insert(charge({ cardId: 'visa' }));
+    mockParams = { filters: { cardId: 'travel', search: 'bakery' } };
+    await render(<PaymentHistoryScreen />);
+    expect(screen.getByTestId('history-search').props.value).toBe('bakery');
+    await fireEvent.press(await screen.findByTestId('history-no-match-clear'));
+    expect(await screen.findByTestId(`history-charge-${row.id}`)).toBeTruthy();
+    expect(screen.getByTestId('history-search').props.value).toBe('');
   });
 });

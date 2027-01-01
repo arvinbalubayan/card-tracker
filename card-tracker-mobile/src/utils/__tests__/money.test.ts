@@ -1,9 +1,11 @@
 import {
   amountInputText,
+  currencyPrefix,
   formatMoney,
   formatMoneyA11y,
   monthlyTotals,
   parseAmountInput,
+  toMinorUnits,
 } from '../money';
 
 describe('formatMoney (design spec 4)', () => {
@@ -71,5 +73,45 @@ describe('monthlyTotals (AC11)', () => {
   it('rounds half up', () => {
     // 6 / 12 = 0.5 → 1
     expect(monthlyTotals([{ amountMinor: 6, currency: 'PHP', cycle: 'yearly' }])[0]?.monthlyMinor).toBe(1);
+  });
+});
+
+describe('money edge cases', () => {
+  it('formats negative amounts with the sign before the symbol', () => {
+    expect(formatMoney(-54900, 'PHP')).toBe('-₱549.00');
+    expect(formatMoney(-999, 'USD')).toBe('USD -9.99');
+  });
+
+  it('reads an unknown currency by its code', () => {
+    expect(formatMoneyA11y(1000, 'XYZ')).toBe('10.00 XYZ');
+  });
+
+  it('prefixes the amount field with ₱ or the code', () => {
+    expect(currencyPrefix('PHP')).toBe('₱');
+    expect(currencyPrefix('EUR')).toBe('EUR');
+  });
+
+  it('builds minor units only from digits', () => {
+    expect(toMinorUnits('12a', '', 'PHP')).toBeNull();
+    expect(toMinorUnits('12', 'x', 'PHP')).toBeNull();
+    expect(toMinorUnits('12', '500', 'PHP')).toBe(1250);
+    expect(toMinorUnits('12', '505', 'PHP')).toBeNull();
+    expect(toMinorUnits('1234567890123456', '', 'JPY')).toBeNull();
+  });
+
+  it('defaults the input currency to PHP and rejects amounts over the limit', () => {
+    expect(parseAmountInput('₱12.50')).toEqual({ ok: true, minor: 1250 });
+    expect(parseAmountInput('10,000,000')).toEqual({ ok: false, error: 'tooLarge' });
+    expect(parseAmountInput('9,999,999.99')).toEqual({ ok: true, minor: 999999999 });
+  });
+
+  it('keeps PHP first whichever side it is compared on', () => {
+    const totals = monthlyTotals([
+      { amountMinor: 100, currency: 'USD', cycle: 'monthly' },
+      { amountMinor: 100, currency: 'EUR', cycle: 'monthly' },
+      { amountMinor: 100, currency: 'PHP', cycle: 'monthly' },
+      { amountMinor: 100, currency: 'AUD', cycle: 'monthly' },
+    ]);
+    expect(totals.map((t) => t.currency)).toEqual(['PHP', 'AUD', 'EUR', 'USD']);
   });
 });

@@ -162,3 +162,75 @@ describe('since when notifications were allowed (R3)', () => {
   });
 });
 
+
+describe('reminder sync edge cases', () => {
+  it('stops without writing when Reset pauses it while it reads', async () => {
+    await addStreamly();
+    const repos = {
+      ...t.repos,
+      settings: {
+        ...t.repos.settings,
+        getAll: async () => {
+          void stopAndClearReminders();
+          return t.repos.settings.getAll();
+        },
+      },
+    };
+    await requestReminderSync({ ...deps, openRepositories: async () => repos });
+    expect(deps.reconcile.schedule).not.toHaveBeenCalled();
+    expect(await t.repos.settings.getReminderLog()).toEqual({});
+  });
+
+  it('stops without writing the log when Reset pauses it while it reconciles', async () => {
+    await addStreamly();
+    const listScheduled = async () => {
+      void stopAndClearReminders();
+      return [];
+    };
+    await requestReminderSync({ ...deps, reconcile: { ...deps.reconcile, listScheduled } });
+    expect(await t.repos.settings.getReminderLog()).toEqual({});
+    expect(getLastReminderPlan()).toBeNull();
+  });
+
+  it('treats a failed permission read as not allowed', async () => {
+    await requestReminderSync({ ...deps, notificationsAllowed: async () => Promise.reject(new Error('unavailable')) });
+    expect(await t.repos.settings.getRemindersAllowedSince()).toBeNull();
+  });
+
+  it('stops telling a listener once it unsubscribes', async () => {
+    const listener = jest.fn();
+    const stop = onReminderPlanChanged(listener);
+    stop();
+    await requestReminderSync(deps);
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  it('clears what it can on Reset even when each step fails', async () => {
+    const fail = () => Promise.reject(new Error('unavailable'));
+    jest.mocked(Notifications.cancelAllScheduledNotificationsAsync).mockImplementationOnce(fail);
+    jest.mocked(Notifications.getPresentedNotificationsAsync).mockImplementationOnce(fail);
+    jest.mocked(Notifications.deleteNotificationChannelAsync).mockImplementationOnce(fail);
+    await expect(stopAndClearReminders()).resolves.toBeUndefined();
+
+    jest.mocked(Notifications.getPresentedNotificationsAsync).mockResolvedValueOnce([
+      { request: { identifier: 'renewal:s1' } },
+    ] as unknown as Notifications.Notification[]);
+    jest.mocked(Notifications.dismissNotificationAsync).mockImplementationOnce(fail);
+    await expect(stopAndClearReminders()).resolves.toBeUndefined();
+  });
+
+  it('waits for a run under way before clearing', async () => {
+    await addStreamly();
+    const running = requestReminderSync(deps);
+    await stopAndClearReminders();
+    await running;
+    expect(getLastReminderPlan()).toBeNull();
+  });
+
+  it('by default reads the real clock and the permission without asking', async () => {
+    const { defaultSyncDeps } = jest.requireActual<typeof import('../reminderSync')>('../reminderSync');
+    expect(defaultSyncDeps.now()).toBeInstanceOf(Date);
+    await expect(defaultSyncDeps.notificationsAllowed()).resolves.toBe(false);
+    expect(Notifications.requestPermissionsAsync).not.toHaveBeenCalled();
+  });
+});

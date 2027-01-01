@@ -1,4 +1,5 @@
 import { act, waitFor } from '@testing-library/react-native';
+import * as Notifications from 'expo-notifications';
 import { AppState } from 'react-native';
 import { Provider } from 'react-redux';
 
@@ -9,7 +10,7 @@ import { navigationRef } from '../../../navigation/navigationRef';
 import { createAppStore } from '../../../store';
 import { setAppLocking } from '../../lock/lockState';
 import { ReminderTapHandler } from '../ReminderTapHandler';
-import { setPendingReminderTapForTests, takePendingReminderTap } from '../reminderTaps';
+import { setPendingReminderTapForTests, startReminderTapCapture, takePendingReminderTap } from '../reminderTaps';
 
 // Insights F9, N1: a reminder tap opens only once the app is active and unlocked. Made-up ids.
 jest.mock('../../../navigation/navigationRef', () => ({
@@ -119,5 +120,21 @@ describe('ReminderTapHandler (N1)', () => {
       await new Promise((r) => setTimeout(r, 10));
     });
     expect(takePendingReminderTap()).toEqual({ kind: 'card', id: 'c1' });
+  });
+});
+
+describe('ReminderTapHandler: taps while open', () => {
+  it('opens a tap that arrives while it is mounted, and ignores going to the background', async () => {
+    await render();
+    await act(async () => {
+      emitAppState('background');
+    });
+    expect(navigationRef.navigate).not.toHaveBeenCalled();
+    jest.mocked(Notifications.getLastNotificationResponse).mockReturnValueOnce({
+      notification: { request: { identifier: 'renewal:sub-1', content: { data: { id: 'sub-1' } } } },
+    } as unknown as Notifications.NotificationResponse);
+    const stop = startReminderTapCapture();
+    await waitFor(() => expect(openedSubscription()).toBe(true));
+    stop();
   });
 });

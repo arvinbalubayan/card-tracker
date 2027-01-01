@@ -1,0 +1,70 @@
+# Checks the mobile app, then starts an installable "preview" build on Expo (EAS).
+# Needs one repository secret: EXPO_TOKEN (an Expo access token).
+name: Mobile build
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'card-tracker-mobile/**'
+      - '!card-tracker-mobile/**/*.md'
+      - '.github/workflows/mobile-build.yml'
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Platform to build (iOS needs an Apple Developer account and one local build first)
+        type: choice
+        options: [android, ios, all]
+        default: android
+
+permissions:
+  contents: read
+
+# A newer push replaces a run that is still checking, which saves EAS builds.
+concurrency:
+  group: mobile-build-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: card-tracker-mobile
+
+jobs:
+  check:
+    name: Typecheck, lint and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: card-tracker-mobile/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test -- --ci
+
+  build:
+    name: Start Expo build
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: card-tracker-mobile/package-lock.json
+      - uses: expo/expo-github-action@v9
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+      - run: npm ci
+      # --no-wait: Expo does the build; this job ends once it has started.
+      - name: Start the build
+        env:
+          PLATFORM: ${{ inputs.platform || 'android' }}
+        run: eas build --platform "$PLATFORM" --profile preview --non-interactive --no-wait

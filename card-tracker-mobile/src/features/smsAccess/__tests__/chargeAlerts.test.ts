@@ -9,7 +9,9 @@ import {
   deleteChargeChannel,
   dismissChargeAlert,
   ensureChargeChannel,
+  getAlertPermission,
   postChargeAlert,
+  requestAlertPermission,
 } from '../../../api/notifications/chargeAlerts';
 
 /** Bank SMS AC11 and AC18: a private, detail-free local alert, one at a time. */
@@ -100,4 +102,50 @@ it('opens the app on a tap on the alert only', () => {
   expect(onTap).not.toHaveBeenCalled();
   listener(response(CHARGE_ALERT_ID));
   expect(onTap).toHaveBeenCalledTimes(1);
+});
+
+it('reads a showing alert without a count as one, and any other notification as none', async () => {
+  mocked.getPresentedNotificationsAsync.mockResolvedValueOnce([
+    { request: { identifier: 'renewal:sub-1', content: { title: '5 new charges recorded' } } },
+  ] as unknown as Notifications.Notification[]);
+  await postChargeAlert();
+  expect(lastContent().content.title).toBe('New charge recorded');
+  await dismissChargeAlert();
+  mocked.getPresentedNotificationsAsync.mockResolvedValueOnce([
+    { request: { identifier: CHARGE_ALERT_ID, content: { title: null } } },
+  ] as unknown as Notifications.Notification[]);
+  await postChargeAlert();
+  expect(lastContent().content.title).toBe('2 new charges recorded');
+});
+
+it('still posts when the showing alerts cannot be read', async () => {
+  mocked.getPresentedNotificationsAsync.mockRejectedValueOnce(new Error('unavailable'));
+  await postChargeAlert();
+  expect(lastContent().content.title).toBe('New charge recorded');
+});
+
+it('stops counting at 99', async () => {
+  mocked.getPresentedNotificationsAsync.mockResolvedValueOnce([
+    { request: { identifier: CHARGE_ALERT_ID, content: { title: '99 new charges recorded' } } },
+  ] as unknown as Notifications.Notification[]);
+  await postChargeAlert();
+  expect(lastContent().content.title).toBe('99 new charges recorded');
+});
+
+it('opens the app for the tap that started it', () => {
+  const onTap = jest.fn();
+  mocked.getLastNotificationResponse.mockReturnValueOnce({
+    notification: { request: { identifier: CHARGE_ALERT_ID } },
+  } as unknown as Notifications.NotificationResponse);
+  const remove = addChargeAlertTapListener(onTap);
+  expect(onTap).toHaveBeenCalledTimes(1);
+  expect(mocked.clearLastNotificationResponse).toHaveBeenCalled();
+  remove();
+});
+
+it('asks for the permission and reports the answer', async () => {
+  mocked.requestPermissionsAsync.mockResolvedValueOnce({ granted: true } as Notifications.NotificationPermissionsStatus);
+  expect(await requestAlertPermission()).toEqual({ granted: true });
+  expect(await requestAlertPermission()).toEqual({ granted: false, canAskAgain: false });
+  expect(await getAlertPermission()).toEqual({ granted: false, canAskAgain: true });
 });

@@ -605,3 +605,62 @@ describe('texts from Messages only are unconfirmed (AC19)', () => {
     expect(await submitBankNotification({ bankId: 'bdo', text: SPOOF, postedAt: SPOOF_AT, origin: 'messaging' }, deps())).toBe('saved');
   });
 });
+
+describe('intake edge cases', () => {
+  const payload = { bankId: 'metrobank', text: METRO, postedAt: POSTED, origin: 'messaging' };
+
+  it('answers "invalid" for a payload that fails the checks', async () => {
+    expect(await submitBankNotification({ bankId: 'nope', text: METRO, postedAt: POSTED, origin: 'messaging' }, deps())).toBe('invalid');
+  });
+
+  it('stops a run paused while the database opens, and the text queued behind it', async () => {
+    await consent();
+    let open: (() => void) | undefined;
+    const slowOpen = () =>
+      new Promise<Repositories>((resolve) => {
+        open = () => resolve(t.repos);
+      });
+    const first = submitBankNotification(payload, deps({ openRepositories: slowOpen }));
+    const second = submitBankNotification(payload, deps());
+    await waitForCondition(() => open !== undefined);
+    const pausing = pauseSmsIntake(1_000);
+    open?.();
+    expect(await first).toBe('paused');
+    expect(await second).toBe('paused');
+    await pausing;
+    resumeSmsIntake();
+    expect(await t.db.getAllAsync('SELECT id FROM charges;', [])).toHaveLength(0);
+  });
+
+  it('stops a run paused while the settings are read', async () => {
+    await consent();
+    const repos = {
+      ...t.repos,
+      settings: {
+        ...t.repos.settings,
+        getAll: async () => {
+          void pauseSmsIntake(1_000);
+          return t.repos.settings.getAll();
+        },
+      },
+    } as Repositories;
+    expect(await submitBankNotification(payload, deps({ openRepositories: async () => repos }))).toBe('paused');
+    resumeSmsIntake();
+  });
+
+  it('answers "paused" when the save was cancelled', async () => {
+    await consent();
+    const cancelled: IntakeDeps['record'] = async () => ({ kind: 'cancelled' });
+    expect(await submitBankNotification(payload, deps({ record: cancelled }))).toBe('paused');
+  });
+
+  it('still answers "saved" when the follow-up refresh fails', async () => {
+    await consent();
+    onRecorded.mockRejectedValueOnce(new Error('ui gone'));
+    expect(await submitBankNotification(payload, deps())).toBe('saved');
+  });
+});
+
+async function waitForCondition(check: () => boolean): Promise<void> {
+  for (let i = 0; i < 100 && !check(); i += 1) await new Promise((r) => setTimeout(r, 1));
+}

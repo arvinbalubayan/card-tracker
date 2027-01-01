@@ -1,4 +1,17 @@
-import { cleanMerchant, findAmount, findAmounts, findCardDigits, findDates, findMerchantAfter } from '../extract';
+import {
+  cleanMerchant,
+  displayMerchant,
+  findAmount,
+  findAmounts,
+  findBrand,
+  findCardDigits,
+  findChargeDate,
+  findCycle,
+  findDates,
+  findLabelledDate,
+  findMerchantAfter,
+  NEXT_DATE_LABELS,
+} from '../extract';
 
 // Made-up snippets only.
 const one = (text: string) => findAmounts(text).map(({ amountMinor, currency }) => ({ amountMinor, currency }));
@@ -157,5 +170,40 @@ describe('findMerchantAfter on raw white space (AC20)', () => {
     expect(findMerchantAfter('was used at SAMPLE \t  COFFEE   CO \t on 12/20/2026')).toBe('SAMPLE COFFEE CO');
     expect(findMerchantAfter('was used at SAMPLE SHOP \n\n  Thank you')).toBe('SAMPLE SHOP');
     expect(findMerchantAfter(`was used at${' \t'.repeat(5000)}SAMPLE on 12/20/2026`)).toBe('SAMPLE');
+  });
+});
+
+describe('extract edge cases', () => {
+  it('accepts label patterns that already have the global flag', () => {
+    expect(findAmount('Tax ₱10.00 Total ₱549.00', /total/gi)?.amountMinor).toBe(54900);
+  });
+
+  it('falls back to the first amount when no label is followed by one', () => {
+    expect(findAmount('₱12.00 then Total: nothing', /total/i)?.amountMinor).toBe(1200);
+  });
+
+  it('picks the brand named first', () => {
+    expect(findBrand('Paid with Mastercard, not Visa')).toBe('mastercard');
+    expect(findBrand('Visa first, then Mastercard')).toBe('visa');
+    expect(findBrand('no card named')).toBeUndefined();
+  });
+
+  it('reads billing cycles', () => {
+    expect(findCycle('Billed weekly')).toBe('weekly');
+    expect(findCycle('Plan billed per month')).toBe('monthly');
+    expect(findCycle('Annual plan')).toBe('yearly');
+    expect(findCycle('One-time purchase')).toBeUndefined();
+  });
+
+  it('reads labelled and charge dates with the default month-first order', () => {
+    const text = 'Paid 03/04/2026. Next billing date: 04/04/2026';
+    expect(findLabelledDate(text, NEXT_DATE_LABELS)?.date).toBe('2026-04-04');
+    // The next-charge date is skipped.
+    expect(findChargeDate(text)).toBe('2026-03-04');
+    expect(findChargeDate('No dates here')).toBeNull();
+  });
+
+  it('displayMerchant tidies a descriptor', () => {
+    expect(displayMerchant('  NETFLIX.COM  ;')).toBe('NETFLIX.COM');
   });
 });

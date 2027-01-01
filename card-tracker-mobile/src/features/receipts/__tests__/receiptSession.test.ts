@@ -1,5 +1,15 @@
 import type { InboundMessage } from '../../../api/sources/MessageSource';
-import { clearAllSessions, clearSession, getOpenPreview, getSession, setPreviewOpen, startReading } from '../receiptSession';
+import {
+  clearAllSessions,
+  clearSession,
+  createSession,
+  getOpenPreview,
+  getSession,
+  setPreviewOpen,
+  startReading,
+  subscribeSessions,
+  updateSession,
+} from '../receiptSession';
 
 const SECRET = 'Made-up text: Netflix ₱549.00 on December 20, 2026, Visa •••• 1234. Reference SAMPLE-0001.';
 
@@ -41,5 +51,56 @@ describe('receipt sessions (design spec 2)', () => {
     expect(getOpenPreview()).toBeNull();
     clearAllSessions();
     expect(getSession(b.sessionId)).toBeUndefined();
+  });
+});
+
+describe('receipt session edge cases', () => {
+  const fingerprint = 'f'.repeat(64);
+
+  it('ignores an update for a session that was cleared', () => {
+    const id = createSession('shared-text');
+    clearSession(id);
+    updateSession(id, { status: 'empty' });
+    expect(getSession(id)).toBeUndefined();
+  });
+
+  it('reports a text that is too long, or one it could not read', async () => {
+    const tooLong = startReading(message('x'), 'shared-text', [], { read: async () => ({ kind: 'tooLong' }) });
+    const unreadable = startReading(message('x'), 'shared-text', [], {
+      read: async () => ({ kind: 'unreadable', fingerprint, hints: {} as never }),
+    });
+    await Promise.all([tooLong.done, unreadable.done]);
+    expect(getSession(tooLong.sessionId)?.state).toEqual({ status: 'tooLong' });
+    expect(getSession(unreadable.sessionId)?.state).toMatchObject({ status: 'unreadable', fingerprint });
+  });
+
+  it('asks before replacing an open preview only while it has something unsaved', () => {
+    const id = createSession('shared-text');
+    setPreviewOpen(id);
+    expect(getOpenPreview()).toBe(id);
+    updateSession(id, { status: 'unreadable', fingerprint, hints: {} as never });
+    expect(getOpenPreview()).toBe(id);
+    const ready = (duplicate: unknown) =>
+      ({ status: 'ready', fingerprint, receipt: {}, analysis: { duplicate, match: {} } }) as never;
+    updateSession(id, ready(null));
+    expect(getOpenPreview()).toBe(id);
+    updateSession(id, ready({ kind: 'exact' }));
+    expect(getOpenPreview()).toBeNull();
+    updateSession(id, { status: 'tooLong' });
+    expect(getOpenPreview()).toBeNull();
+    setPreviewOpen('receipt-gone');
+    expect(getOpenPreview()).toBeNull();
+    setPreviewOpen(null);
+    expect(getOpenPreview()).toBeNull();
+  });
+
+  it('tells listeners about changes until they unsubscribe', () => {
+    const listener = jest.fn();
+    const stop = subscribeSessions(listener);
+    const id = createSession('pasted-text');
+    expect(listener).toHaveBeenCalledTimes(1);
+    stop();
+    clearSession(id);
+    expect(listener).toHaveBeenCalledTimes(1);
   });
 });
