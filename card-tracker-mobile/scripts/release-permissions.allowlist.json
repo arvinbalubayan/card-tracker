@@ -1,0 +1,87 @@
+{
+  "description": "Permissions the release build may have (AC20), and every exported component (activity, service, receiver, provider) with the permission that guards each (Bank SMS AC13). npm run check:permissions fails on anything else. Add an entry only after a security review, with the reason.",
+  "allowed": [
+    {
+      "name": "android.permission.USE_BIOMETRIC",
+      "reason": "App lock (expo-local-authentication)."
+    },
+    {
+      "name": "android.permission.USE_FINGERPRINT",
+      "reason": "App lock on Android 9 and below (expo-local-authentication)."
+    },
+    {
+      "name": "${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
+      "reason": "Declared by androidx.core for the app's own non-exported receivers. Signature level, only this app holds it."
+    },
+    {
+      "name": "android.permission.POST_NOTIFICATIONS",
+      "reason": "Bank SMS AC11/AC18: the optional, off-by-default 'New charge recorded' alert (expo-notifications, local only). Insights AC8-AC10: renewal and card-expiry reminders (local, name-only, private on the lock screen). Asked for on Android 13+ only when the user turns the alert on, saves a subscription that gets a reminder (once), or taps Allow."
+    },
+    {
+      "name": "android.permission.RECEIVE_BOOT_COMPLETED",
+      "reason": "Insights AC14: expo-notifications' NotificationsService receiver (android:exported=\"false\", so not in exportedComponents) re-registers the scheduled reminders after a restart or app update; the app also reconciles them at start. Normal permission, no user data."
+    }
+  ],
+  "forbidden": [
+    {
+      "name": "android.permission.INTERNET",
+      "reason": "No network this phase (withReleaseNoInternet)."
+    },
+    {
+      "name": "com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE",
+      "reason": "Install referrer from expo-application; blocked in app.json."
+    },
+    {
+      "name": "android.permission.BIND_NOTIFICATION_LISTENER_SERVICE",
+      "reason": "Bank SMS AC13: only the system holds it. It guards the listener service (exportedComponents below) and is never requested; app.json blocks the uses-permission."
+    },
+    {
+      "name": "android.permission.READ_SMS",
+      "reason": "Google Play forbids it for this app; bank texts come through notification access."
+    },
+    {
+      "name": "android.permission.RECEIVE_SMS",
+      "reason": "Google Play forbids it for this app; bank texts come through notification access."
+    },
+    {
+      "name": "android.permission.WAKE_LOCK",
+      "reason": "Added only by Firebase Cloud Messaging (via expo-notifications); push is not used. Removed from release by plugins/withNoPushMessaging (the debug dev client keeps it)."
+    },
+    {
+      "name": "android.permission.ACCESS_NETWORK_STATE",
+      "reason": "Added only by Firebase (via expo-notifications); push is not used. Removed from release by plugins/withNoPushMessaging (the debug dev client keeps it)."
+    },
+    {
+      "name": "com.google.android.c2dm.permission.RECEIVE",
+      "reason": "Firebase Cloud Messaging push delivery; push is not used. Blocked in app.json."
+    },
+    {
+      "name": "android.permission.SCHEDULE_EXACT_ALARM",
+      "reason": "Not needed: charge alerts are posted immediately and reminders use inexact alarms (setAndAllowWhileIdle), so a reminder can arrive well after its time (possibly an hour); the reconcile keeps a reminder that is due but not yet delivered. Blocked in app.json."
+    },
+    {
+      "name": "android.permission.USE_EXACT_ALARM",
+      "reason": "Not needed: charge alerts are posted immediately and reminders use inexact alarms (setAndAllowWhileIdle), so a reminder can arrive well after its time (possibly an hour); the reconcile keeps a reminder that is due but not yet delivered. Blocked in app.json."
+    }
+  ],
+  "exportedComponents": [
+    {
+      "type": "activity",
+      "name": "com.cardtracker.mobile.MainActivity",
+      "permission": null,
+      "reason": "The launcher activity; every app exports it. Deep links are the app's own scheme only."
+    },
+    {
+      "type": "receiver",
+      "name": "androidx.profileinstaller.ProfileInstallReceiver",
+      "permission": "android.permission.DUMP",
+      "reason": "androidx.profileinstaller (from React Native): installs the baseline profile. Only adb/system hold DUMP."
+    },
+    {
+      "type": "service",
+      "name": "expo.modules.notificationintake.BankNotificationListenerService",
+      "permission": "android.permission.BIND_NOTIFICATION_LISTENER_SERVICE",
+      "reason": "Bank SMS notification listener (modules/notification-intake). Exported only because Android must bind it; only the system holds the bind permission."
+    }
+  ]
+}

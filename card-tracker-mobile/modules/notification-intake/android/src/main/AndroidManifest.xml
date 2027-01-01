@@ -1,0 +1,36 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!--
+    Bank SMS (notification access). No permission is requested here. The service is protected by
+    BIND_NOTIFICATION_LISTENER_SERVICE, which only the system holds, so only Android can bind it;
+    exported="true" is what Android requires for that binding. The user turns it on in
+    Settings > Notification access, where it is listed as "Card Tracker". Not directBootAware:
+    it never runs before the phone's first unlock after a restart.
+  -->
+  <application>
+    <service
+      android:name="expo.modules.notificationintake.BankNotificationListenerService"
+      android:label="Card Tracker"
+      android:exported="true"
+      android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+      <intent-filter>
+        <action android:name="android.service.notification.NotificationListenerService" />
+      </intent-filter>
+      <!-- Android 12+: by default only conversations (texts) and alerting notifications. -->
+      <meta-data
+        android:name="android.service.notification.default_filter_types"
+        android:value="conversations|alerting" />
+    </service>
+    <!--
+      Insights R2: records when the phone finished starting (reminder catch-up). Not exported;
+      only BOOT_COMPLETED. RECEIVE_BOOT_COMPLETED is declared by expo-notifications; nothing is
+      requested here.
+    -->
+    <receiver
+      android:name="expo.modules.notificationintake.AlarmsRestoredReceiver"
+      android:exported="false">
+      <intent-filter>
+        <action android:name="android.intent.action.BOOT_COMPLETED" />
+      </intent-filter>
+    </receiver>
+  </application>
+</manifest>

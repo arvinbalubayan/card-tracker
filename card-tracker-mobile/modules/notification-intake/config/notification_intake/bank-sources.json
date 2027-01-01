@@ -1,0 +1,121 @@
+{
+  "about": "The only list of apps and senders Card Tracker's notification listener reads (Bank SMS). The native listener (BankSources.kt, from the APK assets) and the app (src/constants/bankSenders.ts) both read this file, so the disclosure can't drift from what the code reads. Every value with \"verified\": false could not be checked against a public source and must be confirmed before release; \"source\" says where a verified value was checked. Sender IDs are compared after upper-casing and removing everything but letters and digits.",
+  "messagingApps": [
+    {
+      "id": "google-messages",
+      "displayName": "Google Messages",
+      "package": "com.google.android.apps.messaging",
+      "verified": true,
+      "source": "Google Play listing 'Google Messages' (checked 2026-12-24)."
+    },
+    {
+      "id": "samsung-messages",
+      "displayName": "Samsung Messages",
+      "package": "com.samsung.android.messaging",
+      "verified": false,
+      "source": "UNCONFIRMED: preinstalled on Samsung phones and not listed on Google Play, so it could not be checked against a public listing."
+    }
+  ],
+  "banks": [
+    {
+      "id": "bdo",
+      "displayName": "BDO",
+      "ruleId": "bdo",
+      "appPackages": [
+        {
+          "package": "ph.com.bdo.retail",
+          "verified": true,
+          "source": "Google Play listing 'BDO Online' by BDO Unibank, Inc. (checked 2026-12-24)."
+        }
+      ],
+      "smsSenders": [
+        {
+          "sender": "BDO",
+          "verified": false,
+          "source": "UNCONFIRMED: no public source could be reached. Confirm with a redacted real text."
+        }
+      ]
+    },
+    {
+      "id": "bpi",
+      "displayName": "BPI",
+      "ruleId": "bpi",
+      "appPackages": [
+        {
+          "package": "com.bpi.ng.app",
+          "verified": true,
+          "source": "Google Play listing 'BPI' by Bank of the Philippine Islands (BPI) (checked 2026-12-24)."
+        }
+      ],
+      "smsSenders": [
+        {
+          "sender": "BPI",
+          "verified": false,
+          "source": "UNCONFIRMED: no public source could be reached. Confirm with a redacted real text."
+        }
+      ]
+    },
+    {
+      "id": "metrobank",
+      "displayName": "Metrobank",
+      "ruleId": "metrobank",
+      "appPackages": [
+        {
+          "package": "ph.com.metrobank.mcc.mbonline",
+          "verified": true,
+          "source": "Google Play listing 'Metrobank App' by Metropolitan Bank & Trust Company (METROBANK) (checked 2026-12-24)."
+        }
+      ],
+      "smsSenders": [
+        {
+          "sender": "Metrobank",
+          "verified": false,
+          "source": "UNCONFIRMED: no public source could be reached. Confirm with a redacted real text."
+        }
+      ]
+    },
+    {
+      "id": "security-bank",
+      "displayName": "Security Bank",
+      "ruleId": "security-bank",
+      "appPackages": [
+        {
+          "package": "com.securitybank.bbx",
+          "verified": true,
+          "source": "Google Play listing 'Security Bank App' by SECURITY BANK CORPORATION (checked 2026-12-24)."
+        }
+      ],
+      "smsSenders": [
+        {
+          "sender": "SecBank",
+          "verified": false,
+          "source": "UNCONFIRMED: no public source could be reached. Confirm with a redacted real text."
+        },
+        {
+          "sender": "SecurityBank",
+          "verified": false,
+          "source": "UNCONFIRMED: no public source could be reached. Confirm with a redacted real text."
+        }
+      ]
+    },
+    {
+      "id": "unionbank",
+      "displayName": "UnionBank",
+      "ruleId": "unionbank",
+      "appPackages": [
+        {
+          "package": "com.unionbankph.online",
+          "verified": true,
+          "source": "Google Play listing 'UnionBank Online' by Union Bank of the Philippines (checked 2026-12-24)."
+        }
+      ],
+      "smsSenders": [
+        {
+          "sender": "UnionBank",
+          "verified": false,
+          "source": "UNCONFIRMED: no public source could be reached. Confirm with a redacted real text."
+        }
+      ]
+    }
+  ]
+}

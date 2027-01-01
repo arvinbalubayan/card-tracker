@@ -1,0 +1,32 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.cardtracker.notificationintake'
+version = '1.0.0'
+
+android {
+  namespace "expo.modules.notificationintake"
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
+  sourceSets {
+    // The bank and app lists (config/notification_intake/bank-sources.json), packaged as an
+    // asset. The app's JS reads the same file (src/constants/bankSenders.ts).
+    main.assets.srcDirs += ["${projectDir}/../config"]
+  }
+  testOptions {
+    unitTests.returnDefaultValues = false
+  }
+}
+
+dependencies {
+  // The headless JS task API (HeadlessJsTaskContext, ReactHost). The version comes from the app.
+  implementation 'com.facebook.react:react-android'
+  // JVM unit tests for the filter (IntakeFilterTest). org.json is part of Android, but the
+  // unit-test android.jar only has stubs, so the tests use the real library.
+  testImplementation 'junit:junit:4.13.2'
+  testImplementation 'org.json:json:20240303'
+}
