@@ -286,3 +286,47 @@ describe('LockGate (AC9)', () => {
     await expect(isLockAvailable()).resolves.toBe(true);
   });
 });
+
+describe('LockGate: inactive and prompt edge cases', () => {
+  type Result = LocalAuthentication.LocalAuthenticationResult;
+  let resolvePrompt: (v: Result) => void;
+  let pending: Promise<unknown>;
+
+  async function openPrompt() {
+    jest.mocked(LocalAuthentication.authenticateAsync).mockImplementationOnce(() => new Promise<Result>((r) => (resolvePrompt = r)));
+    await act(async () => {
+      pending = authenticate('Confirm it is you');
+    });
+  }
+
+  it("covers on 'inactive', but not while a prompt is open", async () => {
+    await setup({ lockOnMount: false });
+    await openPrompt();
+    await appState('inactive');
+    expect(screen.queryByTestId('privacy-cover')).toBeNull();
+    await act(async () => {
+      resolvePrompt({ success: true });
+      await pending;
+    });
+    await appState('inactive');
+    expect(screen.getByTestId('privacy-cover')).toBeTruthy();
+  });
+
+  it('raises the cover when the prompt closes while the app is still in the background', async () => {
+    await setup({ lockOnMount: false });
+    await openPrompt();
+    await appState('background');
+    expect(screen.queryByTestId('privacy-cover')).toBeNull();
+    const current = Object.getOwnPropertyDescriptor(AppState, 'currentState');
+    Object.defineProperty(AppState, 'currentState', { get: () => 'background', configurable: true });
+    try {
+      await act(async () => {
+        resolvePrompt({ success: false, error: 'system_cancel' });
+        await pending;
+      });
+      expect(screen.getByTestId('privacy-cover')).toBeTruthy();
+    } finally {
+      if (current) Object.defineProperty(AppState, 'currentState', current);
+    }
+  });
+});

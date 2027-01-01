@@ -109,6 +109,10 @@ describe('cardsRepository', () => {
     ['a bad month', { expMonth: 13 }, 'expMonth'],
     ['a bad brand', { brand: 'diners' as never }, 'brand'],
     ['a bad colour', { colorId: 'neon' as never }, 'colorId'],
+    ['a bad type', { type: 'prepaid' as never }, 'type'],
+    ['a year before 2000', { expYear: 1999 }, 'expYear'],
+    ['a year after 2099', { expYear: 2100 }, 'expYear'],
+    ['a fractional year', { expYear: 2027.5 }, 'expYear'],
   ])('refuses %s and writes nothing', async (_name, patch, field) => {
     const { db, repo } = setup();
     await expect(repo.create({ ...input, ...patch })).rejects.toThrow(new InvalidCardError(field));

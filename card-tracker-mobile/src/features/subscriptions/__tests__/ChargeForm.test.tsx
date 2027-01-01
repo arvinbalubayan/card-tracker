@@ -1,4 +1,5 @@
-import { fireEvent, screen } from '@testing-library/react-native';
+import { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
+import { act, fireEvent, screen } from '@testing-library/react-native';
 import { Provider } from 'react-redux';
 
 import { renderWithProviders } from '../../../../test/renderWithProviders';
@@ -9,6 +10,7 @@ import { CHARGE_FORM } from '../chargeCopy';
 import { initialChargeValues } from '../chargeFormState';
 import { ChargeForm, type ChargeFormProps } from '../components/ChargeForm';
 import type { Charge, Subscription } from '../types';
+import { subscriptionMessages } from '../validation';
 
 // Insights AC4, AC5: the charge form. Made-up cards, merchants and amounts only.
 jest.mock('@react-navigation/native', () => ({
@@ -166,5 +168,82 @@ describe('ChargeForm: edit (AC5)', () => {
     await fireEvent.press(screen.getByTestId('charge-form-delete'));
     await fireEvent.press(screen.getByTestId('charge-form-delete-confirm'));
     expect(onDelete).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('ChargeForm: edge cases', () => {
+  const edit = (over: Partial<ChargeFormProps> = {}) =>
+    render({
+      mode: 'edit',
+      charge: existing,
+      subscription,
+      newest: true,
+      initial: initialChargeValues({ charge: existing }),
+      ...over,
+    });
+  const moveTo = async (cardId: string) => {
+    await fireEvent.press(screen.getByTestId('select-charge-card'));
+    await fireEvent.press(screen.getByTestId(`select-charge-card-picker-card-${cardId}`));
+  };
+
+  it('shows a typed field error once it loses focus, not while typing', async () => {
+    await render();
+    await fireEvent.changeText(screen.getByTestId('input-merchant'), '4111 1111 1111 1111');
+    await fireEvent.changeText(screen.getByTestId('input-charge-amount'), 'abc');
+    expect(screen.queryByText(subscriptionMessages.amountInvalid)).toBeNull();
+    await fireEvent(screen.getByTestId('input-merchant'), 'blur');
+    await fireEvent(screen.getByTestId('input-charge-amount'), 'blur');
+    expect(screen.getByText(subscriptionMessages.amountInvalid)).toBeTruthy();
+    expect(screen.getByText(/looks like a card number/i)).toBeTruthy();
+  });
+
+  it('saves the chosen currency and date', async () => {
+    const { onSubmit } = await render();
+    await fireEvent.changeText(screen.getByTestId('input-merchant'), 'Cloud Box');
+    await fireEvent.changeText(screen.getByTestId('input-charge-amount'), '9.99');
+    await fireEvent.press(screen.getByTestId('select-charge-currency'));
+    await fireEvent.press(screen.getByTestId('select-charge-currency-option-USD'));
+    await fireEvent.press(screen.getByTestId('input-charge-date'));
+    const open = jest.mocked(DateTimePickerAndroid.open).mock.calls.at(-1)![0] as unknown as {
+      onChange: (e: { type: string }, d?: Date) => void;
+    };
+    await act(async () => open.onChange({ type: 'set' }, new Date(2026, 11, 30)));
+    await fireEvent.press(screen.getByTestId('charge-form-save'));
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ currency: 'USD', amountMinor: 999, chargedAt: '2026-12-30' }));
+  });
+
+  it('moving a one-time charge says its receipts follow to the new card', async () => {
+    await edit({ charge: { ...existing, subscriptionId: null }, subscription: null });
+    await moveTo('travel');
+    expect(screen.getByText(CHARGE_FORM.moveOneTime('Streamly'))).toBeTruthy();
+  });
+
+  it('moving a subscription charge to a card without it says it leaves the subscription', async () => {
+    const hasSubscriptionOn = jest.fn(async () => false);
+    await edit({ hasSubscriptionOn });
+    await moveTo('travel');
+    expect(await screen.findByText(CHARGE_FORM.moveLeaves('Streamly', 'Everyday Visa'))).toBeTruthy();
+    expect(hasSubscriptionOn).toHaveBeenCalledWith('travel');
+  });
+
+  it('moving a subscription charge to a card that has it says it joins there', async () => {
+    await edit({ hasSubscriptionOn: async () => true });
+    await moveTo('travel');
+    expect(await screen.findByText(CHARGE_FORM.moveJoins('Streamly', 'Travel Card'))).toBeTruthy();
+  });
+
+  it('says nothing about the move when the lookup fails', async () => {
+    await edit({ hasSubscriptionOn: async () => Promise.reject(new Error('db')) });
+    await moveTo('travel');
+    await act(async () => undefined);
+    expect(screen.queryByTestId('select-charge-card-helper')).toBeNull();
+  });
+
+  it('a failed delete shows the save error', async () => {
+    const onDelete = jest.fn(async () => Promise.reject(new Error('db')));
+    await edit({ onDelete });
+    await fireEvent.press(screen.getByTestId('charge-form-delete'));
+    await fireEvent.press(screen.getByTestId('charge-form-delete-confirm'));
+    expect(screen.getByTestId('charge-save-error')).toBeTruthy();
   });
 });

@@ -3,7 +3,9 @@ import * as SecureStore from 'expo-secure-store';
 
 import {
   DatabaseKeyMissingError,
+  DatabaseKeyError,
   DB_KEY_NAME,
+  getExistingDatabaseKey,
   deleteDatabaseKey,
   getOrCreateDatabaseKey,
   hasDatabaseKey,
@@ -122,5 +124,32 @@ describe('hasDatabaseKey (Bank SMS AC8)', () => {
   it('is false when secure storage cannot be read (locked since boot)', async () => {
     jest.mocked(SecureStore.getItemAsync).mockRejectedValueOnce(new Error('locked'));
     expect(await hasDatabaseKey()).toBe(false);
+  });
+});
+
+describe('database key: failures', () => {
+  it('fails when the random source gives too few bytes, and saves nothing', async () => {
+    jest.mocked(Crypto.getRandomBytesAsync).mockResolvedValueOnce(new Uint8Array(8));
+    await expect(getOrCreateDatabaseKey()).rejects.toThrow(new DatabaseKeyError('Could not generate a database key.'));
+    expect(store.has(DB_KEY_NAME)).toBe(false);
+  });
+
+  it('fails when the key does not read back after saving', async () => {
+    jest.mocked(SecureStore.getItemAsync).mockResolvedValueOnce(null).mockResolvedValueOnce('something else');
+    await expect(getOrCreateDatabaseKey()).rejects.toThrow(new DatabaseKeyError('Could not save the database key.'));
+  });
+
+  it('getExistingDatabaseKey returns the stored key, and never makes one', async () => {
+    await expect(getExistingDatabaseKey()).rejects.toBeInstanceOf(DatabaseKeyMissingError);
+    expect(Crypto.getRandomBytesAsync).not.toHaveBeenCalled();
+    store.set(DB_KEY_NAME, 'ab'.repeat(32));
+    await expect(getExistingDatabaseKey()).resolves.toBe('ab'.repeat(32));
+  });
+
+  it('getExistingDatabaseKey refuses a malformed key or unreadable storage', async () => {
+    store.set(DB_KEY_NAME, 'not-hex');
+    await expect(getExistingDatabaseKey()).rejects.toThrow(new DatabaseKeyError('The stored database key is malformed.'));
+    jest.mocked(SecureStore.getItemAsync).mockRejectedValueOnce(new Error('locked'));
+    await expect(getExistingDatabaseKey()).rejects.toThrow(new DatabaseKeyError('Secure storage is not readable.'));
   });
 });

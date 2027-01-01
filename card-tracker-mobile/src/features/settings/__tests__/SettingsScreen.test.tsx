@@ -2,6 +2,7 @@ import { act, fireEvent, screen } from '@testing-library/react-native';
 import * as LocalAuthentication from 'expo-local-authentication';
 import * as Notifications from 'expo-notifications';
 import { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
+import { Linking } from 'react-native';
 import { Provider } from 'react-redux';
 
 import { emitAppState } from '../../../../test/appState';
@@ -247,3 +248,81 @@ describe('SettingsScreen: Reminders (Insights AC11)', () => {
   });
 });
 
+
+describe('SettingsScreen: after Turn off (Bank SMS)', () => {
+  const turnOff = async () => {
+    await fireEvent.press(screen.getByTestId('bank-sms-turn-off'));
+    await fireEvent.press(screen.getByTestId('sms-turn-off-confirm'));
+  };
+
+  it('says Bank SMS is off once the user comes back with access turned off', async () => {
+    mockAccess.granted = true;
+    const store = await setup(true, { smsConsentAt: '2026-12-24T00:00:00.000Z' });
+    await turnOff();
+    expect(store.getState().settings.smsConsentAt).toBe('');
+    mockAccess.granted = false;
+    await act(async () => emitAppState('active'));
+    expect(await screen.findByText(SNACKBAR.off)).toBeTruthy();
+  });
+
+  it('says nothing when access is still on, or when no turn-off is waiting', async () => {
+    mockAccess.granted = true;
+    await setup(true, { smsConsentAt: '2026-12-24T00:00:00.000Z' });
+    await act(async () => emitAppState('active'));
+    await turnOff();
+    await act(async () => emitAppState('background'));
+    await act(async () => emitAppState('active'));
+    expect(screen.queryByText(SNACKBAR.off)).toBeNull();
+  });
+
+  it('says so when the notification-access page cannot open', async () => {
+    mockAccess.granted = true;
+    mockAccess.opens = false;
+    await setup(true, { smsConsentAt: '2026-12-24T00:00:00.000Z' });
+    await turnOff();
+    expect(await screen.findByText(SNACKBAR.couldNotOpen)).toBeTruthy();
+  });
+});
+
+describe('SettingsScreen: failures and links', () => {
+  it('says so when App lock cannot be saved', async () => {
+    jest.mocked(LocalAuthentication.authenticateAsync).mockResolvedValue({ success: true } as never);
+    mockSetMany.mockRejectedValueOnce(new Error('locked'));
+    await setup(false);
+    await fireEvent.press(lockRow());
+    expect(await screen.findByText("Couldn't save the setting. Please try again.")).toBeTruthy();
+  });
+
+  it('shows the no-lock note when the phone has no screen lock any more, with a link to set one', async () => {
+    jest.mocked(LocalAuthentication.authenticateAsync).mockResolvedValue({ success: false, error: 'not_enrolled' } as never);
+    jest.mocked(LocalAuthentication.getEnrolledLevelAsync).mockResolvedValueOnce(LocalAuthentication.SecurityLevel.NONE);
+    const sendIntent = jest.spyOn(Linking, 'sendIntent').mockResolvedValue(undefined);
+    try {
+      await setup(false);
+      await fireEvent.press(lockRow());
+      expect(await screen.findByTestId('no-lock-note')).toBeTruthy();
+      await fireEvent.press(screen.getByText('Open phone settings'));
+      expect(sendIntent).toHaveBeenCalledWith('android.settings.SECURITY_SETTINGS');
+    } finally {
+      sendIntent.mockRestore();
+    }
+  });
+
+  it('says so when charge alerts cannot be turned off', async () => {
+    mockAccess.granted = true;
+    jest.mocked(Notifications.getPermissionsAsync).mockResolvedValue({ granted: true, canAskAgain: true } as never);
+    const store = await setup(true, { smsConsentAt: '2026-12-24T00:00:00.000Z', chargeAlertsEnabled: true });
+    expect(alertRow().props.accessibilityState).toEqual({ checked: true, disabled: false });
+    mockSetMany.mockRejectedValueOnce(new Error('locked'));
+    await fireEvent.press(alertRow());
+    expect(await screen.findByText(SNACKBAR.saveFailed)).toBeTruthy();
+    expect(store.getState().settings.chargeAlertsEnabled).toBe(true);
+  });
+
+  it('opens Privacy and About', async () => {
+    await setup(true);
+    await fireEvent.press(screen.getByTestId('privacy-row'));
+    await fireEvent.press(screen.getByTestId('about-row'));
+    expect(mockNavigate.mock.calls).toEqual([['Privacy'], ['About']]);
+  });
+});

@@ -452,7 +452,26 @@ describe('CardForm: keyboard flow, focus and edge cases', () => {
   });
 
   it('says a card expires soon', async () => {
-    jest.useFakeTimers({ now: new Date(2026, 11, 10), doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'clearImmediate', 'queueMicrotask', 'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback', 'cancelIdleCallback', 'performance', 'hrtime'] });
+    // Only the date is fixed (10 Dec 2026, so 01/27 is within 60 days); timers stay real.
+    jest.useFakeTimers({
+      now: new Date(2026, 11, 10),
+      doNotFake: [
+        'nextTick',
+        'setImmediate',
+        'setTimeout',
+        'setInterval',
+        'clearTimeout',
+        'clearInterval',
+        'clearImmediate',
+        'queueMicrotask',
+        'requestAnimationFrame',
+        'cancelAnimationFrame',
+        'requestIdleCallback',
+        'cancelIdleCallback',
+        'performance',
+        'hrtime',
+      ],
+    });
     try {
       await setup();
       for (const step of ['0', '01', '01/2', '01/27']) {

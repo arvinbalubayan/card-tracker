@@ -201,3 +201,38 @@ describe('Bank SMS banner (AC3)', () => {
     expect(screen.getByTestId('sms-banner')).toBeTruthy();
   });
 });
+
+describe('Bank SMS disclosure: failures', () => {
+  it('says so and opens nothing when the consent cannot be saved', async () => {
+    mockSetMany.mockRejectedValueOnce(new Error('locked'));
+    await setup();
+    await fireEvent.press(screen.getByTestId('sms-access-continue'));
+    expect(await screen.findByText(SNACKBAR.saveFailed)).toBeTruthy();
+    expect(openIntakeSettings).not.toHaveBeenCalled();
+  });
+
+  it('says so when App info cannot open from the help', async () => {
+    await setup();
+    await fireEvent.press(screen.getByTestId('sms-access-continue'));
+    await act(async () => emitAppState('active'));
+    await fireEvent.press(screen.getByTestId('sms-access-help-toggle'));
+    mockAccess.opens = false;
+    await fireEvent.press(screen.getByTestId('sms-access-open-app-info'));
+    expect(await screen.findByText(SNACKBAR.couldNotOpen)).toBeTruthy();
+  });
+
+  it('ignores a second Continue while the first is saving', async () => {
+    let finish: (() => void) | undefined;
+    mockSetMany.mockImplementationOnce(
+      () =>
+        new Promise<undefined>((resolve) => {
+          finish = () => resolve(undefined);
+        }),
+    );
+    await setup();
+    await fireEvent.press(screen.getByTestId('sms-access-continue'));
+    await fireEvent.press(screen.getByTestId('sms-access-continue'));
+    expect(mockSetMany).toHaveBeenCalledTimes(1);
+    await act(async () => finish?.());
+  });
+});

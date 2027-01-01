@@ -137,3 +137,14 @@ describe('RemindersSection', () => {
     sendIntent.mockRestore();
   });
 });
+
+describe('RemindersSection reminder time', () => {
+  it('saves a new time picked in the dialog', async () => {
+    await render('allowed', { reminderTime: '09:00' });
+    jest.mocked(DateTimePickerAndroid.open).mockImplementationOnce(({ onChange }) =>
+      onChange?.({ type: 'set', nativeEvent: { timestamp: 0, utcOffset: 0 } }, new Date(2026, 0, 1, 7, 30)),
+    );
+    await fireEvent.press(screen.getByTestId('reminders-time-row'));
+    await waitFor(() => expect(mockSetMany).toHaveBeenCalledWith(expect.objectContaining({ reminderTime: '07:30' })));
+  });
+});

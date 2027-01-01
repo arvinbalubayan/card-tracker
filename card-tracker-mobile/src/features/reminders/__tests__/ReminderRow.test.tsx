@@ -54,6 +54,7 @@ async function render(sub: Subscription = subscription) {
 }
 
 beforeEach(() => {
+  jest.mocked(Notifications.requestPermissionsAsync).mockClear();
   mockStatus = { kind: 'none' };
   jest.mocked(setSubscriptionReminder).mockClear();
   jest.mocked(Notifications.getPermissionsAsync).mockResolvedValue({ granted: true, canAskAgain: true } as never);
@@ -103,5 +104,57 @@ describe('ReminderRow (AC12)', () => {
     mockStatus = { kind: 'deferred' };
     await render();
     expect(await screen.findByText(OVERRIDE.detailDeferred)).toBeTruthy();
+  });
+});
+
+describe('ReminderRow edge cases', () => {
+  it('says there is no reminder without a next charge date', async () => {
+    await render({ ...subscription, nextChargeDate: null });
+    expect(screen.getByText(OVERRIDE.detailNoDate)).toBeTruthy();
+  });
+
+  it('says nothing more when the reminder is off', async () => {
+    await render({ ...subscription, reminderLeadDays: 0 });
+    expect(screen.getByTestId('reminder-row').props.accessibilityLabel).toMatch(/^Reminder, [^.]+\.$/);
+  });
+
+  it('says reminders cannot show when notifications are blocked', async () => {
+    jest.mocked(Notifications.getPermissionsAsync).mockResolvedValue({ granted: false, canAskAgain: false } as never);
+    await render({ ...subscription, reminderLeadDays: 3 });
+    expect(await screen.findByText(OVERRIDE.detailBlocked)).toBeTruthy();
+  });
+
+  it('picking the current value saves nothing', async () => {
+    await render({ ...subscription, reminderLeadDays: 7 });
+    await fireEvent.press(screen.getByTestId('reminder-change'));
+    await fireEvent.press(screen.getByTestId('reminder-sheet-option-7'));
+    expect(setSubscriptionReminder).not.toHaveBeenCalled();
+  });
+
+  it('going back to the default says so', async () => {
+    await render({ ...subscription, reminderLeadDays: 7 });
+    await fireEvent.press(screen.getByTestId('reminder-change'));
+    await fireEvent.press(screen.getByTestId('reminder-sheet-option-default'));
+    expect(setSubscriptionReminder).toHaveBeenCalledWith('sub-1', null);
+    expect(await screen.findByText(OVERRIDE.saved('Streamly', 'Use default (3 days)'))).toBeTruthy();
+  });
+
+  it('a failed save says so and asks for nothing', async () => {
+    jest.mocked(setSubscriptionReminder).mockRejectedValueOnce(new Error('db'));
+    await render();
+    await fireEvent.press(screen.getByTestId('reminder-change'));
+    await fireEvent.press(screen.getByTestId('reminder-sheet-option-7'));
+    expect(await screen.findByText(OVERRIDE.failed)).toBeTruthy();
+    expect(Notifications.requestPermissionsAsync).not.toHaveBeenCalled();
+  });
+
+  it('picking days asks for notifications when they are not allowed yet', async () => {
+    jest.mocked(Notifications.getPermissionsAsync).mockResolvedValue({ granted: false, canAskAgain: true } as never);
+    jest.mocked(Notifications.requestPermissionsAsync).mockClear();
+    await render();
+    await fireEvent.press(screen.getByTestId('reminder-change'));
+    await fireEvent.press(screen.getByTestId('reminder-sheet-option-7'));
+    await screen.findByText(OVERRIDE.saved('Streamly', '7 days before'));
+    expect(Notifications.requestPermissionsAsync).toHaveBeenCalled();
   });
 });

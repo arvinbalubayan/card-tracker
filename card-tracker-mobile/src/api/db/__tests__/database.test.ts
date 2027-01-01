@@ -352,3 +352,31 @@ describe('getExistingDatabase (Bank SMS in the background, review B3)', () => {
     await expect(app).resolves.toBe(db);
   });
 });
+
+describe('database edge cases', () => {
+  const store = (SecureStore as unknown as { __store: Map<string, string> }).__store;
+  const files = (FileSystem as unknown as { __files: Set<string> }).__files;
+
+  beforeEach(async () => {
+    await closeDatabase();
+    store.clear();
+    files.clear();
+    resetDatabaseKeyCacheForTests();
+    jest.mocked(SQLite.openDatabaseAsync).mockReset();
+  });
+  afterEach(() => closeDatabase());
+
+  it('passes on the open error even when closing the half-open connection fails too', async () => {
+    const { db, open } = setup(null);
+    db.closeAsync.mockRejectedValueOnce(new Error('busy'));
+    await expect(openEncryptedDatabase({ open, getKey: async () => KEY })).rejects.toBeInstanceOf(EncryptionUnavailableError);
+  });
+
+  it('getExistingDatabase shares the connection the app already opened', async () => {
+    const { db } = setup();
+    jest.mocked(SQLite.openDatabaseAsync).mockResolvedValue(db as unknown as SQLite.SQLiteDatabase);
+    const opened = await getDatabase();
+    await expect(getExistingDatabase()).resolves.toBe(opened);
+    expect(SQLite.openDatabaseAsync).toHaveBeenCalledTimes(1);
+  });
+});

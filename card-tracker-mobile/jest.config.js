@@ -58,4 +58,9 @@ module.exports = {
     '!src/api/app/version.ts',
     '!src/features/smsAccess/bankNotificationTask.ts',
   ],
+  // Just below the totals reached (97.4 / 92.0 / 95.8 / 98.5), so a run with --coverage fails
+  // when coverage drops. Raise these when coverage goes up.
+  coverageThreshold: {
+    global: { statements: 97, branches: 91.5, functions: 95, lines: 98 },
+  },
 };

@@ -89,3 +89,26 @@ describe('settingsRepository', () => {
     ]);
   });
 });
+
+describe('settingsRepository: stored values of the wrong shape', () => {
+  it('reads a reminder log that is not an object as empty', async () => {
+    const db = createMockDriver();
+    for (const value of ['[1,2]', 'null', '5']) {
+      db.getFirstAsync.mockResolvedValueOnce({ value });
+      expect(await createSettingsRepository(db).getReminderLog()).toEqual({});
+    }
+  });
+
+  it('reads "reminders allowed since" only as a finite number', async () => {
+    const db = createMockDriver();
+    const repo = createSettingsRepository(db);
+    db.getFirstAsync.mockResolvedValueOnce({ value: '1700000000000' });
+    expect(await repo.getRemindersAllowedSince()).toBe(1700000000000);
+    db.getFirstAsync.mockResolvedValueOnce({ value: '"soon"' });
+    expect(await repo.getRemindersAllowedSince()).toBeNull();
+    db.getFirstAsync.mockResolvedValueOnce({ value: '{' });
+    expect(await repo.getRemindersAllowedSince()).toBeNull();
+    db.getFirstAsync.mockResolvedValueOnce(null);
+    expect(await repo.getRemindersAllowedSince()).toBeNull();
+  });
+});

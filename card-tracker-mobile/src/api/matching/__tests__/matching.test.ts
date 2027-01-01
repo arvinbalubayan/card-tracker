@@ -1,5 +1,5 @@
 import { matchCard } from '../cardMatch';
-import { isSameCharge } from '../dedupe';
+import { canMergeInto, isSameCharge } from '../dedupe';
 import { applyCharge, nextChargeAfter, repeatCycle } from '../subscriptionDetection';
 
 const visa = { id: 'c1', brand: 'visa' as const, first4: '4111', last4: '1234' };
@@ -72,5 +72,24 @@ describe('subscription detection (AC10)', () => {
     const newer = applyCharge(current, { amountMinor: 61900, currency: 'PHP', chargedAt: '2027-01-20', cycle: 'monthly' });
     expect(newer).toMatchObject({ amountMinor: 61900, nextChargeDate: '2027-02-20', latestChargeAt: '2027-01-20' });
     expect(applyCharge(current, { amountMinor: 1, currency: 'PHP', chargedAt: '2026-11-20', cycle: 'monthly' })).toBe(current);
+  });
+});
+
+describe('canMergeInto (Bank SMS repeat purchases, review S4)', () => {
+  it('lets any copy merge into a charge that Bank SMS did not record', () => {
+    expect(canMergeInto({ sources: ['shared-text'] }, 'sms-notification', 'messaging')).toBe(true);
+  });
+
+  it('lets a shared or pasted copy merge into a Bank SMS charge', () => {
+    expect(canMergeInto({ sources: ['sms-notification'], smsOrigins: ['messaging'] }, 'shared-text')).toBe(true);
+  });
+
+  it('merges a second bank text only when it came from the other kind of app', () => {
+    const saved = { sources: ['sms-notification'], smsOrigins: ['messaging'] };
+    expect(canMergeInto(saved, 'sms-notification', 'bank-app')).toBe(true);
+    // Two texts from the same kind of app are two purchases.
+    expect(canMergeInto(saved, 'sms-notification', 'messaging')).toBe(false);
+    expect(canMergeInto(saved, 'sms-notification')).toBe(false);
+    expect(canMergeInto({ sources: ['sms-notification'] }, 'sms-notification', 'bank-app')).toBe(false);
   });
 });
